@@ -85,15 +85,16 @@ spec:
               for url in \
                 "https://repo1.maven.org/maven2/org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux-arm64.jar" \
                 "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-lmdb/3.3.1/lwjgl-lmdb-3.3.1-natives-linux-arm64.jar" \
-                "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-zstd/3.3.1/lwjgl-zstd-3.3.1-natives-linux-arm64.jar" \
-                "https://repo1.maven.org/maven2/org/rocksdb/rocksdbjni/10.2.1/rocksdbjni-10.2.1.jar"
+                "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-zstd/3.3.1/lwjgl-zstd-3.3.1-natives-linux-arm64.jar"
               do
                 echo "Downloading $url"
                 curl -fsSL -o pkg.jar "$url"
-                jar xf pkg.jar
+                unzip -qo -j pkg.jar '*.so' -d "$NATIVES_DIR"
                 rm -f pkg.jar
               done
-              find /tmp/arm64 -type f -name '*.so' -exec cp {} "$NATIVES_DIR/" \;
+              echo "Downloading rocksdbjni-10.2.1.jar"
+              curl -fsSL -o pkg.jar "https://repo1.maven.org/maven2/org/rocksdb/rocksdbjni/10.2.1/rocksdbjni-10.2.1.jar"
+              unzip -qo -j pkg.jar 'librocksdbjni-linux-aarch64.so' -d "$NATIVES_DIR"
               rm -rf /tmp/arm64
               chown -R 1000:1000 "$NATIVES_DIR"
               touch "$NATIVES_DIR/.installed-v1"

@@ -1,0 +1,274 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: minecraft-java
+  namespace: minecraft-java
+  labels:
+    role: service-config
+    app: mc-java
+data:
+  EULA: "TRUE"
+  TYPE: "FABRIC"
+  VERSION: "1.20.1"
+  FABRIC_LOADER_VERSION: "0.20.1"
+  MEMORY: "6G"
+  USE_AIKAR_FLAGS: "true"
+  JVM_OPTS: "-Dorg.lwjgl.librarypath=/data/natives-arm64 -Djava.library.path=/data/natives-arm64 -Drocksdb.lib.dir=/data/natives-arm64"
+  GAMEMODE: "survival"
+  DIFFICULTY: "hard"
+  MAX_PLAYERS: "10"
+  LEVEL: "minecraft"
+  SEED: "manicadissimos"
+  ONLINE_MODE: "FALSE"
+  ENABLE_WHITELIST: "FALSE"
+  SERVER_PORT: "25565"
+  VIEW_DISTANCE: "10"
+  SIMULATION_DISTANCE: "8"
+  ENABLE_RCON: "true"
+  RCON_PORT: "25575"
+  MOTD: "Manicadissimos - Fabric 1.20.1"
+  TZ: "America/Sao_Paulo"
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mc-java
+  namespace: minecraft-java
+  labels:
+    app: mc-java
+spec:
+  replicas: 1
+  serviceName: mc-java
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      partition: 0
+  selector:
+    matchLabels:
+      app: mc-java
+  template:
+    metadata:
+      labels:
+        app: mc-java
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: 120
+      nodeSelector:
+        kubernetes.io/hostname: yggdrasil
+      initContainers:
+        - name: fix-network-and-firewall
+          image: nicolaka/netshoot
+          command:
+            - sh
+            - -c
+            - |
+              iptables -C ufw-user-input -p tcp --dport 25565 -j ACCEPT 2>/dev/null || iptables -I ufw-user-input -p tcp --dport 25565 -j ACCEPT
+              iptables -C ufw-user-input -p udp --dport 24454 -j ACCEPT 2>/dev/null || iptables -I ufw-user-input -p udp --dport 24454 -j ACCEPT
+          securityContext:
+            privileged: true
+        - name: install-arm64-natives
+          image: itzg/minecraft-server:java21
+          imagePullPolicy: IfNotPresent
+          command:
+            - bash
+            - -ec
+            - |
+              NATIVES_DIR="/data/natives-arm64"
+              if [ -f "$NATIVES_DIR/.installed-v1" ]; then
+                echo "ARM64 natives already installed."
+                exit 0
+              fi
+              mkdir -p "$NATIVES_DIR" /tmp/arm64
+              cd /tmp/arm64
+              for url in \
+                "https://repo1.maven.org/maven2/org/lwjgl/lwjgl/3.3.1/lwjgl-3.3.1-natives-linux-arm64.jar" \
+                "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-lmdb/3.3.1/lwjgl-lmdb-3.3.1-natives-linux-arm64.jar" \
+                "https://repo1.maven.org/maven2/org/lwjgl/lwjgl-zstd/3.3.1/lwjgl-zstd-3.3.1-natives-linux-arm64.jar" \
+                "https://repo1.maven.org/maven2/org/rocksdb/rocksdbjni/10.2.1/rocksdbjni-10.2.1.jar"
+              do
+                echo "Downloading $url"
+                curl -fsSL -o pkg.jar "$url"
+                jar xf pkg.jar
+                rm -f pkg.jar
+              done
+              find /tmp/arm64 -type f -name '*.so' -exec cp {} "$NATIVES_DIR/" \;
+              rm -rf /tmp/arm64
+              chown -R 1000:1000 "$NATIVES_DIR"
+              touch "$NATIVES_DIR/.installed-v1"
+              ls -la "$NATIVES_DIR"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+        - name: prepare-rclone-config
+          image: busybox:1.36
+          command:
+            - sh
+            - -ec
+            - |
+              cp /rclone-secret/rclone.conf /rclone-writable/rclone.conf
+              chown 1000:1000 /rclone-writable/rclone.conf
+              chmod 600 /rclone-writable/rclone.conf
+          volumeMounts:
+            - name: rclone-secret
+              mountPath: /rclone-secret
+              readOnly: true
+            - name: rclone-writable
+              mountPath: /rclone-writable
+      containers:
+        - name: main
+          image: itzg/minecraft-server:java21
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: minecraft-java
+          env:
+            - name: RCON_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minecraft-java-secrets
+                  key: RCON_PASSWORD
+          ports:
+            - name: minecraft
+              containerPort: 25565
+              protocol: TCP
+            - name: voicechat
+              containerPort: 24454
+              protocol: UDP
+          resources:
+            requests:
+              memory: 6Gi
+              cpu: "2"
+            limits:
+              memory: 10Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          startupProbe:
+            exec:
+              command:
+                - mc-monitor
+                - status
+                - --host
+                - 127.0.0.1
+                - --port
+                - "25565"
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command:
+                - mc-monitor
+                - status
+                - --host
+                - 127.0.0.1
+                - --port
+                - "25565"
+            periodSeconds: 15
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - mc-monitor
+                - status
+                - --host
+                - 127.0.0.1
+                - --port
+                - "25565"
+            periodSeconds: 30
+            failureThreshold: 5
+          tty: true
+          stdin: true
+        - name: backup
+          image: itzg/mc-backup:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: BACKUP_METHOD
+              value: "rclone"
+            - name: RCLONE_REMOTE
+              value: "gdrive"
+            - name: RCLONE_DEST_DIR
+              value: "minecraft-yggdrasil-backups"
+            - name: RCLONE_COMPRESS_METHOD
+              value: "gzip"
+            - name: RCLONE_CONFIG
+              value: "/rclone-writable/rclone.conf"
+            - name: BACKUP_INTERVAL
+              value: "12h"
+            - name: INITIAL_DELAY
+              value: "5m"
+            - name: PRUNE_BACKUPS_DAYS
+              value: "7"
+            - name: PAUSE_IF_NO_PLAYERS
+              value: "true"
+            - name: SRC_DIR
+              value: "/data"
+            - name: DEST_DIR
+              value: "/backups"
+            - name: EXCLUDES
+              value: "*.jar,cache,logs,libraries,versions,mods,natives-arm64,.fabric,.cache,*.log"
+            - name: RCON_HOST
+              value: "127.0.0.1"
+            - name: RCON_PORT
+              value: "25575"
+            - name: RCON_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minecraft-java-secrets
+                  key: RCON_PASSWORD
+            - name: TZ
+              value: "America/Sao_Paulo"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+            - name: rclone-writable
+              mountPath: /rclone-writable
+            - name: backup-staging
+              mountPath: /backups
+          resources:
+            requests:
+              memory: 128Mi
+              cpu: 100m
+            limits:
+              memory: 512Mi
+              cpu: 500m
+      volumes:
+        - name: rclone-secret
+          secret:
+            secretName: minecraft-java-secrets
+        - name: rclone-writable
+          emptyDir: {}
+        - name: backup-staging
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: local-path-retain
+        resources:
+          requests:
+            storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mc-java
+  namespace: minecraft-java
+spec:
+  clusterIP: None
+  selector:
+    app: mc-java
+  ports:
+    - name: minecraft
+      port: 25565
+      targetPort: 25565
+      protocol: TCP
+    - name: voicechat
+      port: 24454
+      targetPort: 24454
+      protocol: UDP

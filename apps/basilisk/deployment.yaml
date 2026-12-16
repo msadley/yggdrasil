@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: basilisk
+  labels:
+    app: basilisk
+spec:
+  selector:
+    matchLabels:
+      app: basilisk
+  template:
+    metadata:
+      labels:
+        app: basilisk
+    spec:
+      containers:
+        - name: basilisk
+          image: ghcr.io/msadley;basilisk:latest
+          ports:
+            - containerPort: 4001
+            - containerPort: 4002
+
+          env:
+            - name: PUBLIC_DNS
+              valueFrom:
+                configMapKeyRef:
+                  name: basilisk-config
+                  key: public_dns
+
+          volumeMounts:
+            - name: cache
+              mountPath: /home/basilisk/cache
+
+            - name: data
+              mountPath: /home/basilisk/data
+
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: basilisk-data
+
+        - name: cache
+          persistentVolumeClaim:
+            claimName: basilisk-cache

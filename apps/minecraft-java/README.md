@@ -3,7 +3,7 @@
 Este diretório provisiona o servidor dedicado **Manicadissimos (Fabric `1.20.1`, Loader `0.20.1`)** no nó ARM64 `yggdrasil`, com:
 - **Voxy LOD Server em ARM64:** `initContainer` (`install-arm64-natives`) baixa automaticamente as bibliotecas `.so` `linux-arm64` (`lwjgl`, `lwjgl-lmdb`, `lwjgl-zstd`, `rocksdbjni`) para `/data/natives-arm64`.
 - **EasyAuth (`server-only`):** já incluído na pasta `1.20.1-Server/minecraft/mods` porque `ONLINE_MODE=FALSE`.
-- **Backup automático no Google Drive:** sidecar `itzg/mc-backup` via `rclone` a cada `12h`, mantendo `7` dias de retenção e excluindo `mods/`, `libraries/` e caches.
+- **Backup automático no Google Drive:** sidecar `itzg/mc-backup` via `rclone` a cada `12h`, mantendo os últimos `10` backups (enviando excedentes para a Lixeira do Drive) e excluindo `mods/`, `libraries/`, caches e `lodserver1201`.
 
 ---
 

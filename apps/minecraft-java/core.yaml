@@ -203,7 +203,21 @@ spec:
             - name: INITIAL_DELAY
               value: "5m"
             - name: PRUNE_BACKUPS_DAYS
-              value: "7"
+              value: "0"
+            - name: POST_BACKUP_SCRIPT
+              value: |
+                if [ "$1" -eq 0 ]; then
+                  rclone lsf --format "tp" "${RCLONE_REMOTE}:${RCLONE_DEST_DIR}" \
+                    | grep ";world-" \
+                    | sort -r \
+                    | tail -n +11 \
+                    | cut -d';' -f2 \
+                    | while IFS= read -r f; do
+                        [ -n "$f" ] || continue
+                        echo "Pruning backup (>10): ${RCLONE_DEST_DIR}/${f}"
+                        rclone deletefile "${RCLONE_REMOTE}:${RCLONE_DEST_DIR}/${f}"
+                      done
+                fi
             - name: PAUSE_IF_NO_PLAYERS
               value: "true"
             - name: SRC_DIR
